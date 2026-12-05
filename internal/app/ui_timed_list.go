@@ -291,7 +291,8 @@ func (a *app) longTimedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Li
 				if intro.gap.intro && i < st.introLine {
 					intro.move(row, -lyricIntroSpace)
 				}
-				st.collectLyricRow(row, hovered, i, cur, lines[i].Kind, &active, &hover, &firstSung, &credits)
+				active, hover, firstSung = st.collectLyricRow(row, hovered, i, cur, lines[i].Kind,
+					active, hover, firstSung, &credits)
 				if i+1 < len(lines) {
 					ui.Box(c.Key(timedLineAfter(i))).Height(timedLineGap).Shrink(0)
 				}

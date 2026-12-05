@@ -187,6 +187,7 @@ func TestLyricIntroExitReusesLayout(t *testing.T) {
 	a := newTestApp()
 	var start time.Time
 	var builds int
+	var paintedY float32
 	tt := ui.NewTester(func(c *ui.Context) {
 		if start.IsZero() {
 			start = c.Now()
@@ -204,18 +205,14 @@ func TestLyricIntroExitReusesLayout(t *testing.T) {
 					slot, dots := lyricIntroDots(c)
 					a.introDots(c, slot, dots, motion)
 				}
-				ui.Button(c.Key("first"), "First lyric").Margin(0, 0, 0, 80)
+				row := ui.Button(c.Key("first"), "First lyric").Margin(0, 0, 0, 80)
+				// The tester reports accessibility bounds from the last build,
+				// so read the live pose while the row paints.
+				row.Draw(func(p *ui.Painter, r ui.Rect) { _, paintedY = row.LocalToWindow(0, 0) })
 			})
 		})
 	}, 180, 120)
-	y := func() float32 {
-		t.Helper()
-		row, ok := tt.AccessByRole(ui.RoleButton, "First lyric")
-		if !ok {
-			t.Fatal("the moving row is missing")
-		}
-		return row.Bounds.Y
-	}
+	y := func() float32 { return paintedY }
 	dotLight := func() int {
 		img := tt.Image()
 		light := 0
@@ -227,6 +224,9 @@ func TestLyricIntroExitReusesLayout(t *testing.T) {
 		return light
 	}
 	tt.Advance(firstAt - lyricIntroExit)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "First lyric"); !ok {
+		t.Fatal("the moving row is missing")
+	}
 	before, top := builds, y()
 	startDots := dotLight()
 	tt.Advance(lyricIntroExit / 2)
@@ -267,6 +267,8 @@ func TestImmersiveLyricGlideContinuesAfterResize(t *testing.T) {
 			const target = 170 * 0.3
 			row := func() float32 {
 				t.Helper()
+				// The tester reports accessibility bounds from the last build.
+				tt.Frame()
 				got, ok := tt.AccessByRole(ui.RoleButton, lines[5].Text)
 				if !ok || got.Offscreen {
 					t.Fatalf("active line left the viewport: %+v", got)
@@ -311,6 +313,8 @@ func TestLyricClickGlidesToReadingPosition(t *testing.T) {
 					tt.SetPreferences(ui.Preferences{})
 					rowY := func() float32 {
 						t.Helper()
+						// The tester reports accessibility bounds from the last build.
+						tt.Frame()
 						row, ok := tt.AccessByRole(ui.RoleButton, target.Text)
 						if !ok || row.Offscreen {
 							t.Fatalf("clicked lyric left the viewport: %+v", row)
