@@ -137,25 +137,31 @@ func lyricScrollFixture(n int) (*ui.Tester, *int, func(time.Duration)) {
 // Following a new line keeps sliding without rebuilding the lyrics at each refresh.
 func TestLyricsScrollFrameBudget(t *testing.T) {
 	tt, builds, seek := lyricScrollFixture(120)
-	line := func() ui.Rect {
+	line := func() (ui.Rect, int) {
 		t.Helper()
+		// The tester reports accessibility bounds from the last build. A build
+		// during a glide keeps asking for frames; those builds are this
+		// reader's own and do not count against the view.
+		before := *builds
+		tt.Frame()
+		forced := *builds - before
 		info, ok := tt.AccessByRole(ui.RoleButton, "第 61 句歌词")
 		if !ok {
 			t.Fatal("next line not laid out")
 		}
-		return info.Bounds
+		return info.Bounds, forced
 	}
-	start := line()
+	start, _ := line()
 	seek(122 * time.Second)
 	before := *builds
 	tt.Advance(150 * time.Millisecond)
-	mid := line()
+	mid, midForced := line()
 	tt.Advance(1850 * time.Millisecond)
-	end := line()
+	end, endForced := line()
 	if mid.Y >= start.Y-5 || mid.Y <= end.Y+5 || math.Abs(float64(end.Y-520*0.3)) > 1 {
 		t.Fatalf("line did not glide to the upper third: start %v, mid %v, end %v", start, mid, end)
 	}
-	if n := *builds - before; n > 6 {
+	if n := *builds - before - midForced - endForced; n > 6 {
 		t.Fatalf("one automatic glide rebuilt the view %d times", n)
 	}
 }
@@ -206,6 +212,8 @@ func TestLyricsManualScrollInterruptsGlide(t *testing.T) {
 			tt, _, seek := lyricScrollFixture(n)
 			y := func() float32 {
 				t.Helper()
+				// The tester reports accessibility bounds from the last build.
+				tt.Frame()
 				line, ok := tt.AccessByRole(ui.RoleButton, fmt.Sprintf("第 %d 句歌词", n/2))
 				if !ok {
 					t.Fatal("the anchor line is missing")

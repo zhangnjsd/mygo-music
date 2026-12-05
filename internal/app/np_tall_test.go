@@ -165,6 +165,8 @@ func TestNowPlayingOpensAtLastLyric(t *testing.T) {
 				tt.SetScale(0.1) // The test inspects layout, so keep software rasterization small.
 				visibleY := func(line lyrics.Line) float32 {
 					t.Helper()
+					// The tester reports accessibility bounds from the last build.
+					tt.Frame()
 					row, ok := tt.AccessByRole(ui.RoleButton, line.Text)
 					if !ok || row.Offscreen || !a.lyricBrowseUntil.IsZero() {
 						t.Fatalf("playback lost %q after opening: visible=%t offset=%.1f browsing=%t",
