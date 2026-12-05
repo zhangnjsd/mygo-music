@@ -39,6 +39,22 @@ func typePlaylistSearch(t *testing.T, tt *ui.Tester, q string) {
 	tt.Frame()
 }
 
+// Typing the first character must not move the search field's line. The
+// empty field used to be a line shorter than the one its text makes, so the
+// placeholder hung lower than the text that replaced it.
+func TestSearchFieldLineStaysPut(t *testing.T) {
+	_, _, tt := playlistSearchFixture(t)
+	before, shown := tt.Find("搜索")
+	if !shown {
+		t.Fatal("search field is missing")
+	}
+	typePlaylistSearch(t, tt, "周")
+	after, _ := tt.Find("搜索")
+	if after.Y != before.Y || after.H != before.H {
+		t.Fatalf("typing moved the search field's line from y %v h %v to y %v h %v", before.Y, before.H, after.Y, after.H)
+	}
+}
+
 // Clearing text or a pasted link cancels its suggestions, keeps history and
 // playback, and returns focus to the input so the next query can play a match.
 func TestSearchClearKeepsFocus(t *testing.T) {

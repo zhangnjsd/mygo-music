@@ -105,8 +105,12 @@ func (a *app) searchField(c *ui.Context) {
 	field.Children(func() {
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
 		cb := ui.ComboboxBase(c.Key("search"), &a.query)
+		// The line is fixed and lifted a DIP. Without the fixed line the
+		// empty field is a line shorter than the one its text makes, and
+		// the placeholder hangs lower than the text that replaces it; CJK
+		// glyphs sit low in a line of this height, hence the lift.
 		in := cb.Input.Bind(&a.searchBox).Grow(1).MinWidth(0).
-			Placeholder("搜索/链接").FontSize(13).Label("搜索")
+			Placeholder("搜索/链接").FontSize(13).FixedLineHeight(20).Margin(0, 0, 2, 0).Label("搜索")
 		if a.query != "" {
 			clear := ui.ButtonBase(c.Key("clear-query")).Size(20, 20).Shrink(0).Margin(0, -4, 0, 0).
 				Radius(999).Center().KeepFocus().Material(glass.Glass{Interactive: true}).
