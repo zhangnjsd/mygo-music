@@ -137,28 +137,29 @@ type lyricEdgeFade struct {
 }
 
 // Both layouts collect the same rows for following and for the clear bands.
+// The rows collected so far are passed in and returned updated.
 func (st linesStyle) collectLyricRow(row ui.Element, hovered bool, i, current int, kind lyrics.LineKind,
-	active, hover, firstSung *ui.Element, credits *[2]ui.Element,
-) {
+	active, hover, firstSung ui.Element, credits *[2]ui.Element,
+) (ui.Element, ui.Element, ui.Element) {
 	if i == current {
-		*active = row
+		active = row
 	}
 	if !st.immersive {
-		return
+		return active, hover, firstSung
 	}
 	if i == st.introLine {
-		*firstSung = row
+		firstSung = row
 	}
 	openingCredit := i < st.introLine && kind == lyrics.Credit
 	if openingCredit && st.hideOpeningCredits {
 		row.Invisible()
-		return
+		return active, hover, firstSung
 	}
 	if st.browsing {
-		return
+		return active, hover, firstSung
 	}
 	if hovered {
-		*hover = row
+		hover = row
 	}
 	if current < 0 && openingCredit {
 		if !credits[0].Valid() {
@@ -166,6 +167,7 @@ func (st linesStyle) collectLyricRow(row ui.Element, hovered bool, i, current in
 		}
 		credits[1] = row
 	}
+	return active, hover, firstSung
 }
 
 func (a *app) lyricEdges(scroll, active, hovered, intro, first ui.Element, introRemaining func() float32, browsing bool, credits [2]ui.Element, gutter float32) {

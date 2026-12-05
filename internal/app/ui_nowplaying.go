@@ -886,7 +886,8 @@ func (a *app) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line, 
 				}
 				line, hovered := a.timedLine(c.Key(i), &lines[i], i-cur, width, st)
 				lastRow = line
-				st.collectLyricRow(line, hovered, i, cur, lines[i].Kind, &active, &hover, &firstSung, &credits)
+				active, hover, firstSung = st.collectLyricRow(line, hovered, i, cur, lines[i].Kind,
+					active, hover, firstSung, &credits)
 				if st.intro.intro && i < st.introLine {
 					openingCredits = append(openingCredits, line)
 				}
