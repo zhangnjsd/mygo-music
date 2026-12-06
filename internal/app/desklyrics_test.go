@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -357,5 +358,162 @@ func TestTheFamiliesAFontSettingStandsFor(t *testing.T) {
 		if got := lyricFamily(names[1]); got != names[1] {
 			t.Errorf("the system's font %q stands for %q", names[1], got)
 		}
+	}
+}
+
+// canvasLyrics is the words on a canvas, as they stand on a 1600 x 1000 work
+// area at the size their lines need, with a tester for the window that
+// covers it.
+func canvasLyrics(t *testing.T) (*deskLyrics, *ui.Tester) {
+	t.Helper()
+	isolateUserData(t)
+	a := newTestApp()
+	a.settings = defaultSettings()
+	a.settings.LyricWindow = true
+	a.pl.Cue([]netease.Track{{ID: 1, Name: "时过境迁"}})
+	a.pl.SetLyrics([]lyrics.Line{{At: 0, Text: "第一句"}, {At: 2 * time.Second, Text: "第二句"}})
+	a.pl.Hold(0)
+	w, h := lyricWindowSize(a.settings.LyricSize, a.settings.LyricLines)
+	d := &deskLyrics{
+		a:      a,
+		canvas: true,
+		area:   mygo.Rectangle{X: 0, Y: 0, Width: 1600, Height: 1000},
+		block:  mygo.Rectangle{X: 400, Y: 500, Width: int(w), Height: int(h)},
+	}
+	return d, ui.NewTester(d.view, 1600, 1000)
+}
+
+// pressThen drags from (x, y) by (dx, dy) in steps, one frame each, and lets
+// go.
+func pressThen(tt *ui.Tester, x, y, dx, dy float32, steps int) {
+	tt.Press(x, y)
+	for i := 1; i <= steps; i++ {
+		tt.Move(x+dx*float32(i)/float32(steps), y+dy*float32(i)/float32(steps))
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Release(x+dx, y+dy)
+	tt.Advance(16 * time.Millisecond)
+}
+
+// The words go exactly where the pointer goes, however fast it goes, and
+// stay where they were let go. Under Wayland the window moved itself with
+// the pointer: it ran ahead of it and then stopped following it.
+func TestTheWordsFollowThePointerOnTheCanvas(t *testing.T) {
+	d, tt := canvasLyrics(t)
+	a := d.a
+	size := d.block
+	// A slow drag, a frame every few pixels.
+	pressThen(tt, 500, 560, 200, -80, 20)
+	want := mygo.Rectangle{X: 600, Y: 420, Width: size.Width, Height: size.Height}
+	if d.block != want {
+		t.Fatalf("after a slow drag: %+v, want %+v", d.block, want)
+	}
+	// A fast one, 30 pixels a frame: nothing is lost between frames.
+	pressThen(tt, 700, 500, 150, 90, 5)
+	want = mygo.Rectangle{X: 750, Y: 510, Width: size.Width, Height: size.Height}
+	if d.block != want {
+		t.Fatalf("after a fast drag: %+v, want %+v", d.block, want)
+	}
+	// Let go, and the pointer wanders off: the words stay put.
+	tt.Move(1200, 100)
+	tt.Advance(16 * time.Millisecond)
+	if d.block != want {
+		t.Fatalf("after letting go: %+v, want %+v", d.block, want)
+	}
+	// The controls stand with the words, wherever they were dragged to.
+	tt.Move(800, 560)
+	tt.Advance(16 * time.Millisecond)
+	lock, ok := tt.Find("锁定")
+	if !ok {
+		t.Fatal("no button to lock it, over the words")
+	}
+	if lock.X < float32(want.X) || lock.X+lock.W > float32(want.X+want.Width) ||
+		lock.Y < float32(want.Y) || lock.Y+lock.H > float32(want.Y+want.Height) {
+		t.Errorf("the button to lock it at %+v, outside the words at %+v", lock, want)
+	}
+	if err := tt.Click("锁定"); err != nil {
+		t.Fatalf("locking it: %v", err)
+	}
+	if !a.settings.LyricLocked {
+		t.Error("still unlocked after its own button")
+	}
+	tt.Move(float32(want.X+want.Width/2), float32(want.Y+24))
+	tt.Advance(16 * time.Millisecond)
+	if err := tt.Click("解锁"); err != nil {
+		t.Fatalf("unlocking it: %v", err)
+	}
+	if a.settings.LyricLocked {
+		t.Error("still locked after the click on its padlock")
+	}
+}
+
+// An edge takes the words' size with it and keeps the side opposite to it
+// where it is. Where the press landed decides which edge it is, not where
+// the pointer has got to by the next frame.
+func TestAnEdgeResizesTheWordsOnTheCanvas(t *testing.T) {
+	d, tt := canvasLyrics(t)
+	h := d.block.Height
+	// Three pixels from the right edge, and the first step jumps far past it.
+	pressThen(tt, 400+837, 560, 240, 0, 6)
+	want := mygo.Rectangle{X: 400, Y: 500, Width: 1080, Height: h}
+	if d.block != want {
+		t.Fatalf("after dragging the right edge: %+v, want %+v", d.block, want)
+	}
+	// The left edge keeps the right side, the corner takes both sides.
+	pressThen(tt, 403, 560, -50, 0, 5)
+	want = mygo.Rectangle{X: 350, Y: 500, Width: 1130, Height: h}
+	if d.block != want {
+		t.Fatalf("after dragging the left edge: %+v, want %+v", d.block, want)
+	}
+	pressThen(tt, 1477, float32(500+h-3), -30, 20, 5)
+	want = mygo.Rectangle{X: 350, Y: 500, Width: 1100, Height: h + 20}
+	if d.block != want {
+		t.Fatalf("after dragging the corner: %+v, want %+v", d.block, want)
+	}
+}
+
+// The words never leave the work area, and are never smaller than their
+// lines need, however far the pointer is dragged.
+func TestTheWordsStayOnTheCanvas(t *testing.T) {
+	d, tt := canvasLyrics(t)
+	needW, needH := lyricWindowSize(d.a.settings.LyricSize, d.a.settings.LyricLines)
+	pressThen(tt, 500, 560, 3000, -900, 10)
+	want := mygo.Rectangle{X: 1600 - 840, Y: 0, Width: 840, Height: int(needH)}
+	if d.block != want {
+		t.Fatalf("dragged off the top right: %+v, want %+v", d.block, want)
+	}
+	// The right edge, dragged far to the left: the size the lines need.
+	pressThen(tt, 1600-3, 60, -3000, 0, 10)
+	want = mygo.Rectangle{X: 760, Y: 0, Width: int(needW), Height: int(needH)}
+	if d.block != want {
+		t.Fatalf("shrunk past its lines: %+v, want %+v", d.block, want)
+	}
+	// The bottom edge, dragged far up from where the words hang: the size the
+	// lines need, and the top of the words stays where it is.
+	pressThen(tt, 900, 60, 0, 100, 5)
+	want = mygo.Rectangle{X: 760, Y: 100, Width: int(needW), Height: int(needH)}
+	if d.block != want {
+		t.Fatalf("dragged down from the top: %+v, want %+v", d.block, want)
+	}
+	pressThen(tt, 900, float32(100+int(needH)-3), 0, -900, 10)
+	want = mygo.Rectangle{X: 760, Y: 100, Width: int(needW), Height: int(needH)}
+	if d.block != want {
+		t.Fatalf("shut past its lines: %+v, want %+v", d.block, want)
+	}
+}
+
+// Only Wayland stands the window still; the other systems move the window
+// themselves and keep their own dragging.
+func TestOnlyWaylandStandsTheWindowStill(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has a Wayland session to tell")
+	}
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if !lyricCanvas() {
+		t.Error("a Wayland session did not stand the window still")
+	}
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if lyricCanvas() {
+		t.Error("an X11 session stood the window still")
 	}
 }
