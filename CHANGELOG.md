@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.2.18
+
+### What's Changed
+* fix: 修复歌曲列表切页与 CDN 刷新时的封面闪烁 by @DebuNeko233 in https://github.com/zhangnjsd/mygo-music/pull/193
+* fix: 修复快速切歌后持续缓冲与旧下载未取消 by @DebuNeko233 in https://github.com/zhangnjsd/mygo-music/pull/194
+* fix: 修复 MyGo 0.11.1 升级后的六个失败测试并完成 UI 迁移 by @zhangnjsd in https://github.com/zhangnjsd/mygo-music/pull/195
+* fix: 侧栏搜索框的文字与图标对齐 by @zhangnjsd in https://github.com/zhangnjsd/mygo-music/pull/196
+
+
+**Full Changelog**: https://github.com/zhangnjsd/mygo-music/compare/v0.2.17...v0.2.18
+
 ## 0.2.17
 
 ### What's Changed
