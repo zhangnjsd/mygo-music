@@ -13,7 +13,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/llehouerou/go-faad2 v0.3.1
 	github.com/mewkiz/flac v1.0.14
-	go.senan.xyz/taglib v0.15.0
+	go.senan.xyz/taglib v0.15.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
@@ -33,5 +33,5 @@ require (
 	github.com/tphakala/simd v1.16.0 // indirect
 	github.com/ulikunitz/xz v0.5.18 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 )
