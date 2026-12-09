@@ -16,8 +16,8 @@ import (
 // An invalid ADTS decoder configuration releases the decoder before reset returns its error.
 func TestADTSDecoderInitFailureClosesDecoder(t *testing.T) {
 	factory := newADTSDecoder
-	var decoder *faad2.Decoder
-	newADTSDecoder = func(ctx context.Context) (*faad2.Decoder, error) {
+	var decoder faadDecoder
+	newADTSDecoder = func(ctx context.Context) (faadDecoder, error) {
 		var err error
 		decoder, err = factory(ctx)
 		return decoder, err
@@ -74,8 +74,8 @@ func TestADTSOpenOwnsDecoderUntilSuccess(t *testing.T) {
 			dl.local = true
 			defer dl.Close()
 			factory := newADTSDecoder
-			var decoder *faad2.Decoder
-			newADTSDecoder = func(ctx context.Context) (*faad2.Decoder, error) {
+			var decoder faadDecoder
+			newADTSDecoder = func(ctx context.Context) (faadDecoder, error) {
 				var err error
 				decoder, err = factory(ctx)
 				if name == "packet read failure" {

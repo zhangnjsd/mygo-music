@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"github.com/jfreymuth/oggvorbis"
+
+	"netease-music-mygo/internal/player/faadproc"
 )
 
 // wavStream reads integer and floating-point PCM from a RIFF/WAVE source.
@@ -342,7 +344,10 @@ func (s *decoderStream) SetPosition(frame int64) error {
 		return err
 	}
 	s.pos = frame
-	s.failure.clear()
+	// A decoder that is gone stays gone: it cannot decode from here either.
+	if !errors.Is(s.failure.load(), faadproc.ErrGone) {
+		s.failure.clear()
+	}
 	return nil
 }
 func (s *decoderStream) Close() error {

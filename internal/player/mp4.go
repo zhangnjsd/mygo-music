@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/audio/mp4"
+
+	"netease-music-mygo/internal/player/faadproc"
 )
 
 // MyGo's MP4 decoder does not expose its codec or a Close method. Hold this
@@ -16,7 +18,19 @@ var mp4CodecOpen sync.Mutex
 
 type ownedAACCodec struct {
 	mp4.Codec
-	close func() error
+	close   func() error
+	failure *decoderFailure
+}
+
+// Decode records a decoder that is gone for good. The MP4 decoder skips a
+// packet that fails to decode and carries on, so a song whose decoder stopped
+// would otherwise end as if it had finished.
+func (c *ownedAACCodec) Decode(dst []float32, packet []byte) ([]float32, error) {
+	out, err := c.Codec.Decode(dst, packet)
+	if c.failure != nil && errors.Is(err, faadproc.ErrGone) {
+		c.failure.record(err)
+	}
+	return out, err
 }
 
 func (c *ownedAACCodec) Close() error {
@@ -49,7 +63,10 @@ func openMP4StreamSpectrum(dl *download, measure bool) (*decoderStream, error) {
 	if err != nil {
 		return nil, err
 	}
-	owned := &ownedAACCodec{Codec: codec}
+	// The stream is made first so that the codec can record into its failure
+	// from the moment the decoder is handed over.
+	s := &decoderStream{dl: dl}
+	owned := &ownedAACCodec{Codec: codec, failure: &s.failure}
 	if closer, ok := codec.(io.Closer); ok {
 		owned.close = closer.Close
 	}
@@ -72,7 +89,10 @@ func openMP4StreamSpectrum(dl *download, measure bool) (*decoderStream, error) {
 	if err != nil {
 		return nil, errors.Join(err, owned.Close())
 	}
-	s := newDecoderStream(dl, dec, measure)
+	s.dec = dec
+	if measure {
+		s.spec = newSpectrum(dec.SampleRate())
+	}
 	s.closer = owned
 	return s, nil
 }

@@ -382,8 +382,8 @@ func TestAACOpenCancellationClosesFallback(t *testing.T) {
 	prefix, _, _ := adtsPacket(data)
 	synctest.Test(t, func(t *testing.T) {
 		factory := newADTSDecoder
-		var decoder *faad2.Decoder
-		newADTSDecoder = func(ctx context.Context) (*faad2.Decoder, error) {
+		var decoder faadDecoder
+		newADTSDecoder = func(ctx context.Context) (faadDecoder, error) {
 			var err error
 			decoder, err = factory(ctx)
 			return decoder, err
