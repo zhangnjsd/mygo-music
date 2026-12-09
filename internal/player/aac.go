@@ -9,19 +9,36 @@ import (
 
 	"github.com/egoist/mygo/audio/aac"
 	"github.com/egoist/mygo/audio/mp4"
-	faad2 "github.com/llehouerou/go-faad2"
+
+	"netease-music-mygo/internal/player/faadproc"
 )
+
+// faadDecoder is FAAD2 as the player uses it. Playback runs it in a helper
+// process; tests substitute the in-process decoder.
+type faadDecoder interface {
+	Init(ctx context.Context, config []byte) error
+	Decode(ctx context.Context, frame []byte) ([]int16, error)
+	SampleRate() uint32
+	Channels() uint8
+	Close(ctx context.Context) error
+}
+
+func newFAADDecoder(ctx context.Context) (faadDecoder, error) {
+	return faadproc.NewDecoder(ctx)
+}
 
 var (
 	registerAAC    sync.Once
 	aacFactoryMu   sync.RWMutex
 	aacFactory     = newAACCodec
-	newADTSDecoder = faad2.NewDecoder // tests observe failed-open cleanup
+	newADTSDecoder = newFAADDecoder // tests observe failed-open cleanup
+	newMP4Decoder  = newFAADDecoder
 )
 
 // MyGo's small AAC-LC decoder remains the normal path. FAAD2 handles its
-// explicitly rejected HE-AAC variants; the shared MP4 parser still owns the
-// sample table, priming and seeks.
+// explicitly rejected HE-AAC variants, in a helper process so that a decode
+// which stops making progress cannot freeze this one; the shared MP4 parser
+// still owns the sample table, priming and seeks.
 func registerAACCodec() {
 	registerAAC.Do(func() {
 		mp4.RegisterCodec("mp4a", func(config []byte) (mp4.Codec, error) {
@@ -47,7 +64,7 @@ func newAACCodec(config []byte) (mp4.Codec, error) {
 
 type faadCodec struct {
 	config  []byte
-	dec     *faad2.Decoder
+	dec     faadDecoder
 	rate    int
 	scale   int
 	packets int
@@ -82,7 +99,7 @@ func (c *faadCodec) reset() error {
 	if c.dec != nil {
 		c.dec.Close(context.Background())
 	}
-	dec, err := openFAADDecoder(c.config, faad2.NewDecoder)
+	dec, err := openFAADDecoder(c.config, newMP4Decoder)
 	if err != nil {
 		return err
 	}
@@ -91,7 +108,7 @@ func (c *faadCodec) reset() error {
 }
 
 // openFAADDecoder owns a new decoder until its configuration is initialized.
-func openFAADDecoder(config []byte, create func(context.Context) (*faad2.Decoder, error)) (*faad2.Decoder, error) {
+func openFAADDecoder(config []byte, create func(context.Context) (faadDecoder, error)) (faadDecoder, error) {
 	ctx := context.Background()
 	dec, err := create(ctx)
 	if err != nil {
@@ -166,7 +183,7 @@ type adtsStream struct {
 	sizes        []int
 	config       []byte
 	lc           mp4.Codec
-	dec          *faad2.Decoder
+	dec          faadDecoder
 	rate         int
 	frames       atomic.Int64
 	packetFrames int64
