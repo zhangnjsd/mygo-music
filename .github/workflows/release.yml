@@ -1,56 +1,200 @@
-# Pushing a tag such as v0.2.0 builds the apps of macOS, Windows and
-# Linux, signs their updates, and uploads the packages to a draft
-# release of the tag, which is published by hand: installed apps update
-# to it then.
+# Bumping the version in mygo.json and pushing main releases that version. The
+# workflow writes the release notes into CHANGELOG.md, tags the commit, builds
+# the apps of macOS, Windows and Linux, signs their updates, uploads the
+# packages to a draft release and publishes it as the latest one, which
+# installed apps update to. Pushing a v* tag by hand, or running the workflow
+# on main, builds and publishes the release of mygo.json's version the same way.
 name: Release
 
 on:
   push:
+    branches: [main]
+    paths: [mygo.json]
     tags: ["v*"]
   workflow_dispatch:
 
+# One release at a time: two versions must not write CHANGELOG.md and the
+# tags at once.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
-  contents: write # the draft release, and the uploads to it
+  contents: write # the changelog commit, the tag, the release and the uploads to it
 
 jobs:
-  draft-release:
+  prepare:
+    name: Tag and draft the release
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      # mygo build uploads to the release of mygo.json's version, whichever
-      # tag started the workflow.
+        with:
+          fetch-depth: 0 # main as it is now, and the tags
       - name: Check the version
-        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version mygo.json)"
-      # mygo build puts the version's section of CHANGELOG.md in the update
-      # manifests, which the update window shows. That section is GitHub's own
-      # generated notes, copied out of the draft release; the release page gets
-      # the same text in place of the draft's.
-      - name: Take the notes from the changelog
-        run: |
-          awk -v heading="## ${GITHUB_REF_NAME#v}" '
-            /^## / { inside = ($0 == heading); next }
-            inside
-          ' CHANGELOG.md | sed '/./,$!d' > "$RUNNER_TEMP/notes.md"
-          test -s "$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md"
-      - name: Create the draft release
+        id: version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          version=$(jq -r .version mygo.json)
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          # The workflow runs on main, on the tag of this version pushed by
+          # hand, or by hand on main.
+          case "$GITHUB_REF_TYPE/$GITHUB_REF_NAME" in
+            branch/main) ;;
+            tag/*)
+              if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+                echo "::error::$GITHUB_REF_NAME is not the tag of version $version in mygo.json"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::run the workflow on main, or on the tag of the version in mygo.json"
+              exit 1
+              ;;
+          esac
+
+          if [ "$GITHUB_REF_TYPE" = branch ]; then
+            # A run that a newer bump has passed on main has nothing to release.
+            current=$(git show origin/main:mygo.json | jq -r .version)
+            if [ "$current" != "$version" ]; then
+              echo "::notice::main is at version $current, not $version: nothing to release"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # Running it by hand rebuilds a release that is out already; a
+            # push does not redo one.
+            if [ "$GITHUB_EVENT_NAME" = push ] &&
+               [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)" = false ]; then
+              echo "::notice::$tag is published already: nothing to do"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+      # mygo build puts the version's section of CHANGELOG.md in the update
+      # manifests, which the update window shows, and the release page gets
+      # the same text. The section is GitHub's own generated notes, the ones
+      # the Releases page writes from the pull requests merged since the
+      # previous release, unless it is there already.
+      - name: Write the notes into the changelog
+        if: steps.version.outputs.release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version mygo.json)
+          tag="v$version"
+          notes="$RUNNER_TEMP/notes.md"
+
+          # The section of this version ends at the next "## " heading, as
+          # mygo build takes it: a "## " inside it would leave it empty.
+          section() {
+            awk -v heading="## $version" '
+              /^## / { inside = ($0 == heading); next }
+              inside
+            ' "$1"
+          }
+          # The blank lines at either end are not part of the notes.
+          trim() {
+            awk 'NF { for (i = 0; i < blank; i++) print ""; blank = 0; started = 1; print; next } started { blank++ }'
+          }
+
+          insert=false
+          tagged=false
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
+            # The tag is there already, and the build reads the notes from
+            # its commit.
+            tagged=true
+            git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag"
+            git show "$tag:CHANGELOG.md" > "$RUNNER_TEMP/tagged.md"
+            section "$RUNNER_TEMP/tagged.md" | trim > "$notes"
+          elif grep -qxF "## $version" CHANGELOG.md; then
+            # Notes written by hand are kept as they are.
+            section CHANGELOG.md | trim > "$notes"
+          else
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+            fields=(-f "tag_name=$tag")
+            if [ -n "$previous" ]; then
+              fields+=(-f "previous_tag_name=$previous")
+            fi
+            # Every "## " heading of the notes becomes "### ", so that the
+            # section does not end before it.
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${fields[@]}" --jq .body |
+              sed 's/^## /### /' | trim > "$notes"
+            insert=true
+          fi
+
+          if [ ! -s "$notes" ]; then
+            echo "::error::CHANGELOG.md has no notes under \"## $version\": write that section, commit it to main and run this workflow by hand"
+            exit 1
+          fi
+
+          if [ "$insert" = true ]; then
+            # The new section goes on top of the versions.
+            {
+              awk '/^## / { exit } { print }' CHANGELOG.md
+              printf '## %s\n\n' "$version"
+              cat "$notes"
+              printf '\n'
+              awk 'found || /^## / { found = 1; print }' CHANGELOG.md
+            } > "$RUNNER_TEMP/CHANGELOG.md"
+            mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
+
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add CHANGELOG.md
+            git commit -m "$version"
+            for attempt in 1 2 3; do
+              if git push origin HEAD:main; then
+                break
+              fi
+              if [ "$attempt" = 3 ]; then
+                exit 1
+              fi
+              # main moved while the notes were generated: replay the commit
+              # on top of it.
+              git fetch --quiet origin main
+              git rebase FETCH_HEAD
+              if [ "$(jq -r .version mygo.json)" != "$version" ]; then
+                echo "::error::main is at version $(jq -r .version mygo.json) now, not $version: the run of that version releases it"
+                exit 1
+              fi
+            done
+          fi
+
+          if [ "$tagged" = false ]; then
+            # The build checks the tag out: it has the notes in its changelog.
+            # The push uses the workflow's own token, which starts no other run.
+            git tag "$tag"
+            git push origin "$tag"
+          fi
+      - name: Create the draft release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           else
             args=()
-            if [ "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = "true" ]; then
+            if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = "true" ]; then
               args=(--draft)
             fi
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              "${args[@]}" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              "${args[@]}" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
   build:
-    needs: draft-release
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -61,7 +205,12 @@ jobs:
           - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
           - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
     steps:
+      # mygo build uploads to the release of mygo.json's version, whichever
+      # tag started the workflow, and reads the notes from the changelog of
+      # the tag.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -79,3 +228,31 @@ jobs:
             args=(-sign - -skip-notarize)
           fi
           go tool mygo build -platform "${{ matrix.platform }}" "${args[@]}" -upload
+
+  # The draft is published only once every platform is uploaded. A build that
+  # fails leaves it for a re-run, which uploads what is missing.
+  publish:
+    name: Publish the release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          version="${TAG#v}"
+          args=(--draft=false)
+          if [[ "${version%%+*}" == *-* ]]; then
+            # A version such as 1.3.0-beta.1 is a prerelease, which is never
+            # the latest that the install scripts and the apps look for.
+            args+=(--prerelease)
+          else
+            # A version older than the latest release, whose tag is pushed by
+            # hand to build it again, must not become the latest one.
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+            if [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" = "$TAG" ]; then
+              args+=(--latest)
+            fi
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
