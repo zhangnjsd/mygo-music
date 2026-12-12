@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.2.19
+
+### What's Changed
+* fix(desklyrics): keep the words under the pointer when dragged on Wayland by @zhangnjsd in https://github.com/zhangnjsd/mygo-music/pull/197
+* fix: 本地 HE-AAC 歌曲解码卡死导致整个应用冻结 by @zhangnjsd in https://github.com/zhangnjsd/mygo-music/pull/198
+* dep: Update dependences by @zhangnjsd in https://github.com/zhangnjsd/mygo-music/pull/199
+
+
+**Full Changelog**: https://github.com/zhangnjsd/mygo-music/compare/v0.2.18...v0.2.19
+
 ## 0.2.18
 
 ### What's Changed
